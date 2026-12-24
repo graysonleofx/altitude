@@ -1,0 +1,5 @@
+[functions.flight-status]
+verify_jwt = true
+
+[functions.airlabs-data]
+verify_jwt = true

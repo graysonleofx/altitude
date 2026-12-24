@@ -1,0 +1,36 @@
+# Altitude
+
+A React, Vite, Tailwind CSS, and Supabase application. Flight-data credentials are used only in Supabase Edge Functions; the Vite client receives only the Supabase URL and public anon key.
+
+## Run locally
+
+1. Install Node.js 20.19+ or 22.12+.
+2. Run `npm install`, then `npm run dev`.
+3. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+4. Apply both migrations in `supabase/migrations` to the existing Supabase project.
+5. Set `AIRLABS_API_KEY` and `AVIATIONSTACK_API_KEY` as Supabase Edge Function secrets; never use a `VITE_` prefix for provider credentials.
+6. Deploy the `airlabs-data` and `flight-status` Supabase Edge Functions.
+7. Confirm the Edge Functions have the standard server-side `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` environment variables so provider caching and tracking snapshots can be stored securely.
+
+The customer sign-in and account views require Supabase. AirLabs airport autocomplete uses the official `/api/v9/suggest?q=...` endpoint; airline search uses `/api/v9/airlines`; schedules use `/api/v9/schedules?dep_iata=...&arr_iata=...`. Schedule results are filtered by the selected departure date after retrieval because the documented schedule API only covers up to 10 hours ahead and does not document a date query parameter. The AirLabs key is sent from the Edge Function over HTTPS using the documented `api_key` parameter.
+
+Flight tracking checks AirLabs schedule data first, then uses Aviationstack `/v1/flights` as a configurable fallback. Aviationstack's official quickstart documents `access_key` authentication and its `/v1/flights` endpoint; `flight_date` history requires a Basic-or-higher plan. The Edge Function accepts `AVIATIONSTACK_API_KEY` and temporarily supports the existing `AVIATIONSTACK_ACCESS_KEY` secret as a compatibility fallback. API keys remain server-side. Successful tracking lookups are upserted as the latest provider snapshot for that flight and date; unavailable fields remain null.
+
+Authenticated customers' successful schedule searches are saved under their own account. Administrators can see search history, bookings, payment verification state, tracking snapshots, issued ticket records, and audit events in the Admin navigation. The dashboard is read-only for booking and payment state; it cannot mark a payment successful or issue a ticket. To grant access, use the Supabase SQL editor with the verified account email:
+
+```sql
+insert into public.admin_users (user_id, role)
+select id, 'admin'
+from auth.users
+where email = 'admin@example.com'
+on conflict (user_id) do update set role = excluded.role;
+```
+
+## Integration status
+
+- **Flight data vs. inventory:** AirLabs and Aviationstack are aviation-data APIs, not flight booking inventory providers. The schedule search only returns provider-reported operational schedules, explicitly marked non-bookable. There are no sample fares, prices, seat counts, or reservation claims. `src/services/flightInventory.js` defines a guarded provider contract; every booking operation fails closed until an authorized GDS, airline, or consolidator adapter is configured.
+- **Suby.fi:** No Suby integration or payment-related environment variable existed in the inspected project. No provider API, checkout, webhook, or payment workflow has been fabricated or changed. The database's existing payment tables/views are preserved.
+- **Database:** The initial schema is preserved. The additional migration adds a private provider-response cache, RLS-protected search history and offer foundations, a tracking snapshot table, a payment view, and currency-aware admin statistics.
+- **Tickets and email:** Not connected. Ticket issuance and transactional emails require an authorized reservation provider, verified payment workflow, and configured email provider.
+
+Apply the migrations before deploying the functions so the persistent cache is available. Until an inventory/payment provider is added and its verification, webhook signatures, idempotency, and reservation flows are tested, do not accept payment or issue tickets.
