@@ -588,7 +588,10 @@ function AirportAutocomplete({ label, value, onChange }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
   const selectedLabelRef = useRef(selectedLabel);
+  const inputId = `${label.toLowerCase()}-airport-input`;
+  const listId = `${label.toLowerCase()}-airport-list`;
 
   useEffect(() => {
     if (!value.iataCode) return;
@@ -601,6 +604,7 @@ function AirportAutocomplete({ label, value, onChange }) {
     if (search.length < 3 || search === selectedLabelRef.current) {
       setAirports([]);
       setError('');
+      setLoading(false);
       return undefined;
     }
 
@@ -610,9 +614,15 @@ function AirportAutocomplete({ label, value, onChange }) {
       setError('');
       try {
         const result = await searchAirports(search);
-        if (active) setAirports(result.airports ?? []);
+        if (active) {
+          setAirports(result.airports ?? []);
+          setActiveIndex(0);
+        }
       } catch (requestError) {
-        if (active) setError(requestError instanceof Error ? requestError.message : 'Airport search failed.');
+        if (active) {
+          setAirports([]);
+          setError(requestError instanceof Error ? requestError.message : 'Airport search failed.');
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -637,13 +647,33 @@ function AirportAutocomplete({ label, value, onChange }) {
     onChange(selection);
   }
 
+  function handleKeyDown(event) {
+    if (event.key === 'Escape') {
+      setOpen(false);
+      return;
+    }
+    if (!open || airports.length === 0) return;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setActiveIndex((index) => (index + 1) % airports.length);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setActiveIndex((index) => (index - 1 + airports.length) % airports.length);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      chooseAirport(airports[activeIndex] ?? airports[0]);
+    }
+  }
+
   return <div className="field-group airport-autocomplete">
-    <label htmlFor={`${label.toLowerCase()}-airport-input`}>{label}</label>
-    <input id={`${label.toLowerCase()}-airport-input`} required autoComplete="off" role="combobox" aria-autocomplete="list" aria-expanded={open && airports.length > 0} aria-controls={`${label.toLowerCase()}-airport-list`} value={query} onFocus={() => setOpen(true)} onBlur={() => window.setTimeout(() => setOpen(false), 150)} onChange={(event) => { setQuery(event.target.value); setOpen(true); onChange({ iataCode: '', city: '', name: '' }); }} placeholder="Search city or airport" />
+    <label htmlFor={inputId}>{label}</label>
+    <input id={inputId} required autoComplete="off" maxLength={30} role="combobox" aria-autocomplete="list" aria-expanded={open && airports.length > 0} aria-controls={listId} aria-activedescendant={open && airports.length > 0 ? `${listId}-option-${activeIndex}` : undefined} value={query} onFocus={() => setOpen(true)} onBlur={() => window.setTimeout(() => setOpen(false), 150)} onKeyDown={handleKeyDown} onChange={(event) => { setQuery(event.target.value); setAirports([]); setError(''); setActiveIndex(0); setOpen(true); selectedLabelRef.current = ''; onChange({ iataCode: '', city: '', name: '' }); }} placeholder="Search city, airport, or IATA code" />
     {value.iataCode && <small>{value.iataCode} · {value.name}</small>}
+    {!value.iataCode && query.trim().length > 0 && query.trim().length < 3 && <small>Type at least 3 characters to search.</small>}
     {loading && <small className="autocomplete-feedback">Searching AirLabs…</small>}
     {error && <small className="autocomplete-error" role="alert">{error}</small>}
-    {open && airports.length > 0 && <ul id={`${label.toLowerCase()}-airport-list`} className="autocomplete-options" role="listbox">{airports.map((airport) => <li key={airport.iataCode} role="option" aria-selected="false"><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => chooseAirport(airport)}><strong>{airport.city || airport.name} <span>{airport.iataCode}</span></strong><small>{airport.name}{airport.countryCode ? ` · ${airport.countryCode}` : ''}</small></button></li>)}</ul>}
+    {!loading && !error && open && query.trim().length >= 3 && airports.length === 0 && <small>No airport suggestions found. Try a city name, airport name, or IATA code.</small>}
+    {open && airports.length > 0 && <ul id={listId} className="autocomplete-options" role="listbox">{airports.map((airport, index) => <li id={`${listId}-option-${index}`} key={airport.iataCode} role="option" aria-selected={index === activeIndex}><button type="button" onMouseEnter={() => setActiveIndex(index)} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseAirport(airport)}><strong>{airport.city || airport.name} <span>{airport.iataCode}</span></strong><small>{airport.name}{airport.countryCode ? ` · ${airport.countryCode}` : ''}</small></button></li>)}</ul>}
   </div>;
 }
 

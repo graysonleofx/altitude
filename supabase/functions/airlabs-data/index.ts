@@ -91,6 +91,34 @@ function normalizeAirport(row: Record<string, unknown>) {
   };
 }
 
+function airportSuggestionRows(value: unknown, rows: Record<string, unknown>[] = [], city: string | null = null, countryCode: string | null = null) {
+  if (Array.isArray(value)) {
+    for (const item of value) airportSuggestionRows(item, rows, city, countryCode);
+    return rows;
+  }
+  if (!isRecord(value)) return rows;
+
+  if (typeof value.iata_code === 'string') {
+    rows.push({
+      ...value,
+      city: typeof value.city === 'string' ? value.city : city,
+      country_code: typeof value.country_code === 'string' ? value.country_code : countryCode,
+    });
+    return rows;
+  }
+
+  const nestedCity = typeof value.city === 'string'
+    ? value.city
+    : typeof value.city_name === 'string'
+      ? value.city_name
+      : city;
+  const nestedCountry = typeof value.country_code === 'string' ? value.country_code : countryCode;
+  for (const key of ['airports', 'airports_by_cities', 'airports_by_countries']) {
+    if (key in value) airportSuggestionRows(value[key], rows, nestedCity, nestedCountry);
+  }
+  return rows;
+}
+
 function normalizeAirline(row: Record<string, unknown>) {
   if (typeof row.iata_code !== 'string' || !row.iata_code) return null;
   return {
@@ -168,17 +196,11 @@ Deno.serve(async (request) => {
         86_400,
         () => requestAirLabs('suggest', { q: query }, apiKey),
       );
-      const payload = isRecord(result) ? result : {};
-      const airports = [
-        ...(Array.isArray(payload.airports) ? payload.airports : []),
-        ...(Array.isArray(payload.airports_by_cities) ? payload.airports_by_cities : []),
-        ...(Array.isArray(payload.airports_by_countries) ? payload.airports_by_countries : []),
-      ];
+      const envelope = isRecord(result) ? result : {};
+      const suggestionData = envelope.response ?? envelope;
+      const airportRows = airportSuggestionRows(suggestionData);
       const uniqueAirports = new Map<string, Record<string, unknown>>();
-      for (const entry of airports) {
-        if (!isRecord(entry) || typeof entry.iata_code !== 'string') continue;
-        uniqueAirports.set(entry.iata_code, entry);
-      }
+      for (const airport of airportRows) uniqueAirports.set(String(airport.iata_code).toUpperCase(), airport);
       return jsonResponse({
         airports: Array.from(uniqueAirports.values()).map(normalizeAirport).filter((airport) => airport !== null),
         source: 'AirLabs',
