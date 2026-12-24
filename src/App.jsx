@@ -6,7 +6,6 @@ import {
 } from 'lucide-react';
 import { supabase } from './supabase';
 import { searchAirlines, searchAirports, searchSchedules, trackFlight as fetchFlightTracking } from './services/aviation';
-import { inventoryMode } from './services/flightInventory';
 
 const navItems = [
   ['Home', 'home'],
@@ -431,10 +430,10 @@ function App() {
             <PageIntro eyebrow="FLIGHT SEARCH" title={<>Your next flight,<br /><span>at a glance.</span></>} text={`${originLocation.city || originLocation.name} (${originLocation.iataCode}) to ${destinationLocation.city || destinationLocation.name} (${destinationLocation.iataCode}) · ${prettyDate(depart)}${tripType === 'roundtrip' ? ` – ${prettyDate(returnDate)}` : ''} · ${passengers} traveller${passengers === '1' ? '' : 's'} · ${cabin}`} />
             <div className="results-notice" aria-live="polite">
               <div className="results-notice-icon">{resultsLoading ? <span className="spinner" /> : <Search size={20} />}</div>
-              <div><strong>{resultsLoading ? 'Checking AirLabs schedules…' : `Flight schedules · ${inventoryMode}`}</strong><p>{resultsMessage || 'Schedule data is informational only. It contains no prices, seat availability, or reservation confirmation.'}</p></div>
+              <div><strong>{resultsLoading ? 'Checking AirLabs schedules…' : 'AirLabs flight schedules · not bookable'}</strong><p>{resultsMessage || 'Schedule data is informational only. It contains no prices, seat availability, or reservation confirmation.'}</p></div>
             </div>
             {flightResults.length > 0 && <div className="schedule-results">{flightResults.map((flight) => <ScheduleCard key={`${flight.flightNumber}-${flight.departureTime}`} flight={flight} />)}</div>}
-            <div className="results-assurance"><ShieldCheck size={17} /><span>AirLabs schedules are not bookable offers. No ticket prices or seats are fabricated.</span></div>
+            <div className="results-assurance"><ShieldCheck size={17} /><span>AirLabs schedules are informational, not bookable. DEMO MODE has no authorized fare inventory, so prices, seats, reservations, and tickets are unavailable.</span></div>
           </section>
         )}
 

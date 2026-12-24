@@ -16,6 +16,14 @@ The customer sign-in and account views require Supabase. AirLabs airport autocom
 
 Flight tracking checks AirLabs schedule data first, then uses Aviationstack `/v1/flights` as a configurable fallback. Aviationstack's official quickstart documents `access_key` authentication and its `/v1/flights` endpoint; `flight_date` history requires a Basic-or-higher plan. The Edge Function accepts `AVIATIONSTACK_API_KEY` and temporarily supports the existing `AVIATIONSTACK_ACCESS_KEY` secret as a compatibility fallback. API keys remain server-side. Successful tracking lookups are upserted as the latest provider snapshot for that flight and date; unavailable fields remain null.
 
+## Troubleshooting production flight search
+
+- If the UI says it **could not reach the Supabase function** or shows `Failed to send a request to the Edge Function`, check the browser Network tab for the request to `/functions/v1/airlabs-data`. In Vercel → Project → Settings → Environment Variables, set `VITE_SUPABASE_URL` to the same Supabase project's URL and `VITE_SUPABASE_ANON_KEY` to that project's public anon/publishable key. Redeploy Vercel after changing either variable; Vite embeds them at build time.
+- In that same Supabase project, verify that `airlabs-data` is deployed and has `AIRLABS_API_KEY` configured under Edge Function Secrets. Also deploy `flight-status` with `AIRLABS_API_KEY` and/or `AVIATIONSTACK_API_KEY`. A missing provider key normally returns a readable configuration error; it is different from a browser-level failure to reach the Edge Function.
+- If Network shows a CORS/preflight failure, check the deployed function's `OPTIONS` response and that it allows the production website origin and the `authorization`, `apikey`, `x-client-info`, and `content-type` request headers.
+- If the function returns HTTP 401/403, check the logged-in user's session and `verify_jwt` settings. For HTTP 404, deploy the function to the project referenced by the Vercel URL. For HTTP 5xx, inspect Supabase → Edge Functions → Logs for the function and check its provider secret.
+- Flight search shows aviation schedules, not fares. `DEMO MODE — NO BOOKABLE INVENTORY` means no authorized airline/GDS/consolidator inventory provider is configured. AirLabs cannot confirm prices, seats, reservations, payments, or ticket issuance; those require a separate supplier integration.
+
 Authenticated customers' successful schedule searches are saved under their own account. Administrators can see search history, bookings, payment verification state, tracking snapshots, issued ticket records, and audit events in the Admin navigation. The dashboard is read-only for booking and payment state; it cannot mark a payment successful or issue a ticket. To grant access, use the Supabase SQL editor with the verified account email:
 
 ```sql
