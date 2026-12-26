@@ -3,3 +3,12 @@ verify_jwt = true
 
 [functions.airlabs-data]
 verify_jwt = true
+
+[functions.duffel-inventory]
+verify_jwt = false
+
+[functions.flight-checkout]
+verify_jwt = true
+
+[functions.suby-webhook]
+verify_jwt = false

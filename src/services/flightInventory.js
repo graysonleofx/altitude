@@ -1,37 +1,31 @@
-export const inventoryMode = 'DEMO MODE — NO BOOKABLE INVENTORY';
+import { invokeEdgeFunction } from './edgeFunctions';
 
-export class InventoryUnavailableError extends Error {
-  constructor() {
-    super('No authorized airline inventory provider is configured. Aviation schedules are informational and cannot be booked.');
-    this.name = 'InventoryUnavailableError';
-  }
-}
+export const inventoryMode = 'Duffel TEST MODE — not real travel inventory';
 
 export const flightInventoryProvider = Object.freeze({
   mode: inventoryMode,
-  isConfigured: false,
-  async searchOffers() {
-    throw new InventoryUnavailableError();
+  async searchOffers(search) {
+    return invokeEdgeFunction('duffel-inventory', { action: 'search', ...search });
   },
-  async verifyPrice() {
-    throw new InventoryUnavailableError();
+  async verifyPrice(offerId) {
+    return invokeEdgeFunction('duffel-inventory', { action: 'verify-offer', offerId });
   },
   async getFareRules() {
-    throw new InventoryUnavailableError();
+    throw new Error('Fare conditions are shown only when supplied with the Duffel offer.');
   },
   async checkSeatAvailability() {
-    throw new InventoryUnavailableError();
+    throw new Error('Seat availability is not exposed by the configured Duffel test offer.');
   },
   async createReservation() {
-    throw new InventoryUnavailableError();
+    throw new Error('Test reservation creation is not available until payment and order verification are configured.');
   },
   async getReservation() {
-    throw new InventoryUnavailableError();
+    throw new Error('Test reservation lookup is not configured.');
   },
   async confirmTicketIssuance() {
-    throw new InventoryUnavailableError();
+    throw new Error('Duffel test mode does not issue a real e-ticket.');
   },
   async cancelReservation() {
-    throw new InventoryUnavailableError();
+    throw new Error('Test reservation cancellation is not configured.');
   },
 });

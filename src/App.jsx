@@ -5,7 +5,9 @@ import {
   Search, ShieldCheck, Sparkles, X,
 } from 'lucide-react';
 import { supabase } from './supabase';
-import { searchAirlines, searchAirports, searchSchedules, trackFlight as fetchFlightTracking } from './services/aviation';
+import { searchAirlines, searchAirports, trackFlight as fetchFlightTracking } from './services/aviation';
+import { flightInventoryProvider } from './services/flightInventory';
+import { startFlightCheckout } from './services/payments';
 
 const navItems = [
   ['Home', 'home'],
@@ -58,8 +60,13 @@ function App() {
   const [cabin, setCabin] = useState('Economy');
   const [searchMessage, setSearchMessage] = useState('');
   const [flightResults, setFlightResults] = useState([]);
+  const [flightSearchId, setFlightSearchId] = useState(null);
   const [resultsMessage, setResultsMessage] = useState('');
   const [resultsLoading, setResultsLoading] = useState(false);
+  const [selectedOffer, setSelectedOffer] = useState(null);
+  const [checkoutMessage, setCheckoutMessage] = useState('');
+  const [checkoutLoading, setCheckoutLoading] = useState(false);
+  const checkoutKeyRef = useRef(null);
   const [statusForm, setStatusForm] = useState({ airlineCode: '', flightNumber: '', flightDate: dateValue(0) });
   const [statusResult, setStatusResult] = useState(null);
   const [statusMessage, setStatusMessage] = useState('');
@@ -123,19 +130,43 @@ function App() {
   }, [toast]);
 
   useEffect(() => {
+    const checkoutState = new URLSearchParams(window.location.search).get('checkout');
+    if (checkoutState === 'returned') {
+      setPage('bookings');
+      setToast('Checkout returned. Payment and reservation status are confirmed only after the signed Suby webhook is verified.');
+    } else if (checkoutState === 'cancelled') {
+      setPage('bookings');
+      setToast('Checkout was closed. No payment success is assumed; check the booking status before trying again.');
+    }
+  }, []);
+
+  useEffect(() => {
     if (page !== 'bookings' || !user || !supabase) return;
     let active = true;
+    let attempts = 0;
+    const shouldPoll = new URLSearchParams(window.location.search).get('checkout') === 'returned';
     setBookingsMessage('');
-    supabase.from('bookings')
-      .select('id, booking_reference, status, payment_status, total_amount, currency, created_at, origin_iata, destination_iata, departure_date')
-      .eq('user_id', user.id)
-      .order('created_at', { ascending: false })
-      .then(({ data, error }) => {
-        if (!active) return;
-        if (error) setBookingsMessage(error.message);
-        else setBookings(data ?? []);
-      });
-    return () => { active = false; };
+    const refreshBookings = () => {
+      supabase.from('bookings')
+        .select('id, booking_reference, status, payment_status, total_amount, currency, created_at, origin_iata, destination_iata, departure_date, provider_mode, ticket_status, reservation_error')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: false })
+        .then(({ data, error }) => {
+          if (!active) return;
+          if (error) setBookingsMessage(error.message);
+          else setBookings(data ?? []);
+        });
+    };
+    refreshBookings();
+    const refreshTimer = shouldPoll ? window.setInterval(() => {
+      attempts += 1;
+      refreshBookings();
+      if (attempts >= 12) window.clearInterval(refreshTimer);
+    }, 2500) : null;
+    return () => {
+      active = false;
+      if (refreshTimer) window.clearInterval(refreshTimer);
+    };
   }, [page, user]);
 
   useEffect(() => {
@@ -144,7 +175,7 @@ function App() {
     setAdminLoading(true);
     setAdminError('');
     const bookingQuery = supabase.from('bookings')
-      .select('id, booking_reference, user_id, origin_iata, destination_iata, departure_date, status, payment_status, currency, total_amount, provider_booking_id, created_at')
+      .select('id, booking_reference, user_id, origin_iata, destination_iata, departure_date, status, payment_status, currency, total_amount, provider_booking_id, provider_mode, ticket_status, reservation_error, created_at')
       .order('created_at', { ascending: false })
       .limit(50);
     const searchText = adminSearch.trim();
@@ -222,41 +253,108 @@ function App() {
     setSearchMessage('');
     setResultsMessage('');
     setFlightResults([]);
+    setFlightSearchId(null);
     setResultsLoading(true);
     try {
-      const result = await searchSchedules({
-        originIata: origin.iataCode,
-        destinationIata: destination.iataCode,
+      const slices = [{
+        origin: origin.iataCode,
+        destination: destination.iataCode,
         departureDate: depart,
-      });
-      setFlightResults(result.flights ?? []);
-      if (user && supabase) {
-        void supabase.from('flight_searches').insert({
-          user_id: user.id,
-          origin_iata: origin.iataCode,
-          destination_iata: destination.iataCode,
-          departure_date: depart,
-          return_date: tripType === 'roundtrip' ? returnDate : null,
-          passenger_count: Number(passengers),
-          cabin_class: cabin,
-          source: 'airlabs',
-          result_count: result.flights?.length ?? 0,
-          status: 'completed',
-        }).then(({ error }) => {
-          if (error) setToast(`Flight schedules loaded, but this search could not be saved to your account: ${error.message}`);
-        }).catch((error) => {
-          setToast(`Flight schedules loaded, but this search could not be saved to your account: ${error instanceof Error ? error.message : 'Database request failed.'}`);
+      }];
+      if (tripType === 'roundtrip') {
+        slices.push({
+          origin: destination.iataCode,
+          destination: origin.iataCode,
+          departureDate: returnDate,
         });
       }
-      if (!result.flights?.length) {
-        setResultsMessage('No matching AirLabs schedule was returned for this date. AirLabs schedules cover flights up to 10 hours ahead; future dates require an authorized inventory or schedule provider.');
-      } else if (tripType === 'roundtrip') {
-        setResultsMessage('These are outbound schedule records only. AirLabs does not provide a return-fare quote or bookable offer.');
-      }
+      const result = await flightInventoryProvider.searchOffers({
+        slices,
+        passengerCount: Number(passengers),
+        cabinClass: cabin,
+      });
+      setFlightResults(result.offers ?? []);
+      setFlightSearchId(result.searchId ?? null);
+      setSelectedOffer(null);
+      if (!result.offers?.length) setResultsMessage('Duffel test mode returned no offers for this route and date. Try different dates or airports.');
+      else setResultsMessage('These are provider-returned Duffel test offers. They are for integration testing only and cannot be used for real travel.');
     } catch (error) {
-      setResultsMessage(error instanceof Error ? error.message : 'Flight schedules could not be retrieved.');
+      setResultsMessage(error instanceof Error ? error.message : 'Duffel test offers could not be retrieved.');
     } finally {
       setResultsLoading(false);
+    }
+  }
+
+  async function chooseOffer(offer) {
+    if (!user) {
+      setResultsMessage('Sign in, then run this search again to securely attach an offer to your account before checkout.');
+      setToast('Sign in to continue with the sandbox checkout.');
+      setAccountOpen(true);
+      return;
+    }
+    if (!flightSearchId) {
+      setResultsMessage('Run this search again while signed in so the offer can be securely attached to your account before checkout.');
+      return;
+    }
+    setResultsMessage('');
+    setCheckoutMessage('');
+    setResultsLoading(true);
+    try {
+      const result = await flightInventoryProvider.verifyPrice(offer.id);
+      const latest = result.offer;
+      if (latest.totalAmount !== offer.totalAmount || latest.currency !== offer.currency) {
+        setFlightResults((current) => current.map((item) => item.id === latest.id ? latest : item));
+        setResultsMessage(`The provider price changed to ${latest.currency} ${latest.totalAmount}. Review it and select the offer again to continue.`);
+        return;
+      }
+      checkoutKeyRef.current = null;
+      setSelectedOffer(latest);
+    } catch (error) {
+      setResultsMessage(error instanceof Error ? error.message : 'The selected offer could not be re-verified.');
+    } finally {
+      setResultsLoading(false);
+    }
+  }
+
+  async function beginSubyCheckout(passengerDetails) {
+    if (!selectedOffer || !supabase) {
+      setCheckoutMessage('Sign in before starting checkout.');
+      return;
+    }
+    setCheckoutLoading(true);
+    setCheckoutMessage('');
+    try {
+      if (!checkoutKeyRef.current) checkoutKeyRef.current = window.crypto.randomUUID();
+      const data = await startFlightCheckout({
+        offerId: selectedOffer.id,
+        searchId: flightSearchId,
+        expectedAmount: selectedOffer.totalAmount,
+        expectedCurrency: selectedOffer.currency,
+        idempotencyKey: checkoutKeyRef.current,
+        ...passengerDetails,
+      });
+      const checkoutUrl = new URL(data?.url);
+      if (checkoutUrl.protocol !== 'https:' || !(checkoutUrl.hostname === 'suby.fi' || checkoutUrl.hostname.endsWith('.suby.fi'))) {
+        throw new Error('Suby returned an unexpected hosted checkout address. For your security, checkout was not opened.');
+      }
+      window.location.assign(checkoutUrl.toString());
+    } catch (error) {
+      if (error?.code === 'PRICE_CHANGED') {
+        try {
+          const latest = await flightInventoryProvider.verifyPrice(selectedOffer.id);
+          setFlightResults((current) => current.map((item) => item.id === latest.offer.id ? latest.offer : item));
+          setResultsMessage(`The provider price changed to ${latest.offer.currency} ${latest.offer.totalAmount}. Review the refreshed offer and select it again.`);
+          setSelectedOffer(null);
+          return;
+        } catch (refreshError) {
+          setSelectedOffer(null);
+          setResultsMessage(refreshError instanceof Error ? refreshError.message : 'The updated offer could not be retrieved.');
+          return;
+        }
+      }
+      setCheckoutMessage(error instanceof Error ? error.message : 'The secure checkout could not be started.');
+    } finally {
+      setCheckoutLoading(false);
     }
   }
 
@@ -420,7 +518,7 @@ function App() {
                 cabin, setCabin, onSubmit: searchFlights, searchMessage, searching: resultsLoading,
               }} />
             </div>
-            <div className="honest-note"><ShieldCheck size={18} /><span><strong>Only bookable fares, never guesswork.</strong> Flight prices and seat availability will appear once a live airline inventory provider is connected.</span></div>
+            <div className="honest-note"><ShieldCheck size={18} /><span><strong>Duffel sandbox fares are connected.</strong> Prices are returned by Duffel's test inventory and are not real travel offers. Sandbox checkouts do not charge real cards or issue real tickets.</span></div>
           </section>
         )}
 
@@ -430,10 +528,18 @@ function App() {
             <PageIntro eyebrow="FLIGHT SEARCH" title={<>Your next flight,<br /><span>at a glance.</span></>} text={`${originLocation.city || originLocation.name} (${originLocation.iataCode}) to ${destinationLocation.city || destinationLocation.name} (${destinationLocation.iataCode}) · ${prettyDate(depart)}${tripType === 'roundtrip' ? ` – ${prettyDate(returnDate)}` : ''} · ${passengers} traveller${passengers === '1' ? '' : 's'} · ${cabin}`} />
             <div className="results-notice" aria-live="polite">
               <div className="results-notice-icon">{resultsLoading ? <span className="spinner" /> : <Search size={20} />}</div>
-              <div><strong>{resultsLoading ? 'Checking AirLabs schedules…' : 'AirLabs flight schedules · not bookable'}</strong><p>{resultsMessage || 'Schedule data is informational only. It contains no prices, seat availability, or reservation confirmation.'}</p></div>
+              <div><strong>{resultsLoading ? 'Searching Duffel test inventory…' : 'Duffel TEST MODE · not real travel'}</strong><p>{resultsMessage || 'These provider-returned prices and itineraries are test data. They are not valid for travel and do not guarantee real-world availability.'}</p></div>
             </div>
-            {flightResults.length > 0 && <div className="schedule-results">{flightResults.map((flight) => <ScheduleCard key={`${flight.flightNumber}-${flight.departureTime}`} flight={flight} />)}</div>}
-            <div className="results-assurance"><ShieldCheck size={17} /><span>AirLabs schedules are informational, not bookable. DEMO MODE has no authorized fare inventory, so prices, seats, reservations, and tickets are unavailable.</span></div>
+            {flightResults.length > 0 && <div className="schedule-results">{flightResults.map((offer) => <DuffelOfferCard key={offer.id} offer={offer} onSelect={chooseOffer} loading={resultsLoading} />)}</div>}
+            {selectedOffer && <TestCheckoutDialog
+              offer={selectedOffer}
+              userEmail={user?.email ?? ''}
+              message={checkoutMessage}
+              loading={checkoutLoading}
+              onClose={() => { setSelectedOffer(null); setCheckoutMessage(''); }}
+              onSubmit={beginSubyCheckout}
+            />}
+            <div className="results-assurance"><ShieldCheck size={17} /><span>TEST MODE ONLY: Duffel test offers and Suby sandbox payments cannot book real travel. No live payment, confirmed airline ticket, or live inventory is available.</span></div>
           </section>
         )}
 
@@ -457,7 +563,7 @@ function App() {
             <PageIntro eyebrow="YOUR TRAVEL, ALL TOGETHER" title={<>Welcome to<br /><span>your trips.</span></>} text={user ? `Signed in as ${user.email}. Your verified reservations will be listed here.` : 'Sign in to review your upcoming trips, booking details, and travel updates.'} />
             {!user ? <div className="empty-dashboard"><span className="section-icon"><Luggage size={20} /></span><h3>Your trips have a place here.</h3><p>Sign in to see your confirmed bookings and keep your travel details close.</p><button className="button button-navy" onClick={() => setAccountOpen(true)}>Sign in to your account <ArrowRight size={16} /></button></div>
               : bookingsMessage ? <div className="inline-error" role="alert">{bookingsMessage}</div>
-                : bookings.length ? <div className="booking-list">{bookings.map((booking) => <article className="booking-card" key={booking.id}><div className="booking-card-top"><span className="booking-reference">REFERENCE · {booking.booking_reference || 'Pending'}</span><span className="booking-state">{booking.status}</span></div><div className="booking-card-route"><strong>{booking.origin_iata || '—'}</strong><ArrowRight size={18} /><strong>{booking.destination_iata || '—'}</strong></div><div className="booking-card-details"><span>{booking.departure_date || 'Travel date pending'}</span><span>{booking.payment_status || 'Payment pending'}</span><span>{booking.total_amount != null ? `${booking.currency || ''} ${booking.total_amount}` : 'Total pending'}</span></div></article>)}</div>
+                : bookings.length ? <div className="booking-list">{bookings.map((booking) => <article className="booking-card" key={booking.id}><div className="booking-card-top"><span className="booking-reference">REFERENCE · {booking.booking_reference || 'Pending'}</span><span className="booking-state">{booking.status}</span></div><div className="booking-card-route"><strong>{booking.origin_iata || '—'}</strong><ArrowRight size={18} /><strong>{booking.destination_iata || '—'}</strong></div><div className="booking-card-details"><span>{booking.departure_date || 'Travel date pending'}</span><span>{booking.payment_status || 'Payment pending'}</span><span>{booking.total_amount != null ? `${booking.currency || ''} ${booking.total_amount}` : 'Total pending'}</span></div>{booking.provider_mode === 'test' && <p className="booking-test-warning">Sandbox test reservation only · not valid for travel · no real ticket issued</p>}{booking.reservation_error && <p className="inline-error" role="alert">{booking.status === 'pending' ? 'Reservation status needs verification: ' : 'Reservation test failed: '}{booking.reservation_error}</p>}</article>)}</div>
                   : <div className="empty-dashboard"><span className="section-icon"><Luggage size={20} /></span><h3>No trips just yet.</h3><p>When you make a booking with a connected airline provider, it will be ready for you here.</p><button className="button button-navy" onClick={() => navigate('book')}>Explore flights <ArrowRight size={16} /></button></div>}
             {user && <button className="text-action sign-out-action" onClick={signOut}>Sign out</button>}
           </section>
@@ -493,6 +599,8 @@ function App() {
                             ['Reservation', (row) => row.status],
                             ['Payment', (row) => row.payment_status],
                             ['Total', (row) => row.total_amount == null ? '—' : `${row.currency || ''} ${row.total_amount}`],
+                            ['Mode / ticket', (row) => `${row.provider_mode || '—'} · ${row.ticket_status || '—'}`],
+                            ['Reservation error', (row) => row.reservation_error || '—'],
                           ]} rows={adminData.bookings} />
                           <AdminTable title="Recent flight searches" emptyText="No authenticated customer searches recorded." columns={[
                             ['Customer', (row) => row.user_id],
@@ -738,7 +846,7 @@ function FlightSearchForm({ tripType, setTripType, origin, setOrigin, destinatio
       <label className="field-group"><span>Passengers</span><select value={passengers} onChange={(event) => setPassengers(event.target.value)}>{[1, 2, 3, 4, 5, 6, 7, 8, 9].map((number) => <option key={number} value={number}>{number} {number === 1 ? 'passenger' : 'passengers'}</option>)}</select></label>
       <label className="field-group"><span>Cabin class</span><select value={cabin} onChange={(event) => setCabin(event.target.value)}>{['Economy', 'Premium Economy', 'Business', 'First Class'].map((option) => <option key={option}>{option}</option>)}</select></label>
     </div>
-    <div className="search-submit-row"><span className="secure-caption"><ShieldCheck size={15} /> Schedule data is not a booking offer.</span><button className="button button-blue search-button" disabled={searching}>{searching ? <span className="spinner spinner-light" /> : <Search size={17} />}{searching ? 'Checking schedules' : 'Search schedules'} <ArrowRight size={15} /></button></div>
+    <div className="search-submit-row"><span className="secure-caption"><ShieldCheck size={15} /> Duffel sandbox fares · test only</span><button className="button button-blue search-button" disabled={searching}>{searching ? <span className="spinner spinner-light" /> : <Search size={17} />}{searching ? 'Searching test offers' : 'Search test offers'} <ArrowRight size={15} /></button></div>
     {searchMessage && <p className="form-message search-form-message" role="alert">{searchMessage}</p>}
   </form>;
 }
@@ -781,6 +889,115 @@ function ScheduleCard({ flight }) {
     </div>
     <p>AirLabs schedule data · informational only · not a bookable fare</p>
   </article>;
+}
+
+function DuffelOfferCard({ offer, onSelect, loading }) {
+  const price = offer.currency && offer.totalAmount
+    ? new Intl.NumberFormat(undefined, { style: 'currency', currency: offer.currency }).format(Number(offer.totalAmount))
+    : 'Price unavailable';
+  const firstSlice = offer.slices?.[0];
+  const baggage = offer.passengers?.[0]?.baggage ?? [];
+  const getAirportTime = (value, timeZone) => {
+    if (!value) return 'Time unavailable';
+    const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::\d{2})?(Z|[+-]\d{2}:\d{2})?$/.exec(value);
+    if (!match) return 'Time unavailable';
+    const [, year, month, day, hour, minute, zone] = match;
+    if (zone) {
+      const date = new Date(value);
+      const options = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
+      return timeZone
+        ? new Intl.DateTimeFormat(undefined, { ...options, timeZone }).format(date)
+        : `${new Intl.DateTimeFormat(undefined, { ...options, timeZone: 'UTC' }).format(date)} UTC`;
+    }
+    const monthName = new Intl.DateTimeFormat(undefined, { month: 'short', timeZone: 'UTC' })
+      .format(new Date(`${year}-${month}-01T12:00:00Z`));
+    return `${monthName} ${Number(day)} · ${hour}:${minute}`;
+  };
+  const formatDuration = (value) => {
+    const match = /^PT(?:(\d+)H)?(?:(\d+)M)?$/.exec(value ?? '');
+    if (!match) return 'Duration not supplied';
+    const hours = Number(match[1] ?? 0);
+    const minutes = Number(match[2] ?? 0);
+    return [hours ? `${hours}h` : '', minutes ? `${minutes}m` : ''].filter(Boolean).join(' ') || 'Under 1m';
+  };
+  const fareConditions = [
+    ['Changes', offer.conditions?.changeBeforeDeparture],
+    ['Refunds', offer.conditions?.refundBeforeDeparture],
+  ].filter(([, condition]) => condition);
+  return <article className="schedule-card offer-card">
+    <div className="schedule-card-airline">
+      {offer.airlineLogo && <img src={offer.airlineLogo} alt="" onError={(event) => { event.currentTarget.hidden = true; }} />}
+      <span><strong>{offer.airline || 'Airline not supplied'}</strong><small>{offer.airlineCode || 'Duffel test offer'}</small></span>
+      <span className="offer-test-badge">TEST OFFER</span>
+    </div>
+    {(offer.slices ?? []).map((slice, index) => <div className="offer-slice" key={`${offer.id}-${index}`}>
+      <strong>{index === 0 ? 'Outbound' : 'Return'}</strong>
+      {(slice.segments ?? []).map((segment, segmentIndex) => <div className="offer-segment" key={`${segment.flightNumber || segmentIndex}-${segment.departureTime || ''}`}>
+        <div><strong>{segment.origin?.iataCode || '—'}</strong><span>{getAirportTime(segment.departureTime, segment.origin?.timeZone)}</span><small>{segment.origin?.city || segment.origin?.name || 'Origin'}</small></div>
+        <div className="schedule-card-line"><span /><Plane size={16} /><span /></div>
+        <div><strong>{segment.destination?.iataCode || '—'}</strong><span>{getAirportTime(segment.arrivalTime, segment.destination?.timeZone)}</span><small>{segment.destination?.city || segment.destination?.name || 'Destination'}</small></div>
+        <small className="offer-flight-number">{segment.airline || offer.airline || ''} {segment.flightNumber || ''}</small>
+      </div>)}
+      <small className="offer-stop-count">{Math.max(0, (slice.segments?.length ?? 1) - 1) === 0 ? 'Nonstop' : `${slice.segments.length - 1} stop${slice.segments.length === 2 ? '' : 's'}`}</small>
+    </div>)}
+    {firstSlice?.duration && <small className="offer-duration">Journey duration · {formatDuration(firstSlice.duration)}</small>}
+    <small className="offer-time-note">Times are displayed as returned for each airport; confirm local times before travel.</small>
+    {fareConditions.length > 0 && <div className="offer-conditions">{fareConditions.map(([label, condition]) => <span key={label}>{label}: {condition.allowed === true ? 'permitted' : condition.allowed === false ? 'not permitted' : 'rules unavailable'}{condition.amount && condition.currency ? ` · penalty ${condition.currency} ${condition.amount}` : ''}</span>)}</div>}
+    <div className="offer-bottom">
+      <div><strong>{price}</strong><small>Total price · {offer.currency || 'currency unavailable'}</small></div>
+      <span className="offer-baggage">{baggage.length > 0 ? baggage.map((item) => `${item.quantity ?? '—'} ${item.type || 'bag'}`).join(' · ') : 'Baggage not supplied'}</span>
+      <button className="button button-navy" type="button" disabled={loading} onClick={() => onSelect(offer)}>
+        {loading ? 'Verifying…' : 'Verify and select'} <ArrowRight size={15} />
+      </button>
+    </div>
+    <p>Returned by Duffel sandbox · not valid for real travel · availability and ticketing are not live</p>
+  </article>;
+}
+
+function TestCheckoutDialog({ offer, userEmail, message, loading, onClose, onSubmit }) {
+  const [email, setEmail] = useState(userEmail);
+  const [phone, setPhone] = useState('');
+  const [passengers, setPassengers] = useState(() => (offer.passengers ?? []).map(() => ({
+    firstName: '', lastName: '', dateOfBirth: '', title: 'mr', gender: '',
+  })));
+
+  useEffect(() => {
+    setEmail(userEmail);
+    setPassengers((offer.passengers ?? []).map(() => ({
+      firstName: '', lastName: '', dateOfBirth: '', title: 'mr', gender: '',
+    })));
+  }, [offer.id, userEmail]);
+
+  function updatePassenger(index, field, value) {
+    setPassengers((current) => current.map((passenger, passengerIndex) => (
+      passengerIndex === index ? { ...passenger, [field]: value } : passenger
+    )));
+  }
+
+  return <div className="checkout-backdrop" role="presentation">
+    <section className="checkout-dialog" role="dialog" aria-modal="true" aria-labelledby="checkout-title">
+      <div className="checkout-dialog-heading">
+        <div><span className="offer-test-badge">DUFFEL TEST MODE</span><h2 id="checkout-title">Passenger details</h2><p>This sandbox order is for integration testing and cannot be used for travel.</p></div>
+        <button className="icon-button" type="button" aria-label="Close passenger details" onClick={onClose}><X size={18} /></button>
+      </div>
+      <div className="checkout-total"><span>Provider-returned test total</span><strong>{offer.currency} {offer.totalAmount}</strong></div>
+      <form className="checkout-form" onSubmit={(event) => { event.preventDefault(); onSubmit({ email, phone, passengers }); }}>
+        <label className="field-group"><span>Contact email</span><input required type="email" autoComplete="email" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+        <label className="field-group"><span>Contact phone</span><input required type="tel" autoComplete="tel" maxLength={32} value={phone} onChange={(event) => setPhone(event.target.value)} /></label>
+        {passengers.map((passenger, index) => <fieldset className="passenger-fields" key={`${offer.id}-${index}`}>
+          <legend>Adult passenger {index + 1}</legend>
+          <label className="field-group"><span>First name</span><input required autoComplete="given-name" maxLength={100} value={passenger.firstName} onChange={(event) => updatePassenger(index, 'firstName', event.target.value)} /></label>
+          <label className="field-group"><span>Last name</span><input required autoComplete="family-name" maxLength={100} value={passenger.lastName} onChange={(event) => updatePassenger(index, 'lastName', event.target.value)} /></label>
+          <label className="field-group"><span>Date of birth</span><input required type="date" max={dateValue(0)} value={passenger.dateOfBirth} onChange={(event) => updatePassenger(index, 'dateOfBirth', event.target.value)} /></label>
+          <label className="field-group"><span>Title</span><select value={passenger.title} onChange={(event) => updatePassenger(index, 'title', event.target.value)}><option value="mr">Mr</option><option value="mrs">Mrs</option><option value="ms">Ms</option><option value="miss">Miss</option><option value="dr">Dr</option></select></label>
+          <label className="field-group"><span>Gender</span><select required value={passenger.gender} onChange={(event) => updatePassenger(index, 'gender', event.target.value)}><option value="">Select gender</option><option value="f">Female</option><option value="m">Male</option></select></label>
+        </fieldset>)}
+        {message && <p className="form-message" role="alert">{message}</p>}
+        <p className="checkout-security-note"><LockKeyhole size={15} /> Card details are entered only on Suby’s hosted sandbox checkout. No card data is collected here.</p>
+        <div className="checkout-actions"><button className="button button-outline" type="button" disabled={loading} onClick={onClose}>Back to offers</button><button className="button button-navy" type="submit" disabled={loading}>{loading ? <><span className="spinner spinner-light" /> Preparing checkout</> : <>Continue to test checkout <ArrowRight size={15} /></>}</button></div>
+      </form>
+    </section>
+  </div>;
 }
 
 function FlightStatusCard({ flight }) {

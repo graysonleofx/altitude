@@ -219,6 +219,43 @@ a { color: inherit; text-decoration: none; }
 .schedule-card-line svg { margin: 0 5px; }
 .schedule-card-footer { display: flex; flex-wrap: wrap; gap: 8px 15px; border-top: 1px solid #edf0f3; padding-top: 11px; color: #748499; font-size: 9px; }
 .schedule-card > p { margin: 11px 0 0; color: #9aa4b0; font-size: 8px; }
+.offer-card { padding: 19px; }
+.offer-test-badge { border-radius: 14px; padding: 5px 8px; color: #785419; background: #fff2d4; font-size: 8px; font-weight: 800; letter-spacing: .7px; }
+.offer-slice { margin-top: 17px; border-top: 1px solid #edf0f3; padding-top: 12px; }
+.offer-slice > strong { color: #7d8b9a; font-size: 9px; text-transform: uppercase; letter-spacing: .7px; }
+.offer-segment { display: grid; grid-template-columns: 1fr 90px 1fr; align-items: center; gap: 12px; margin-top: 10px; }
+.offer-segment > div:not(.schedule-card-line) { display: flex; flex-direction: column; gap: 4px; }
+.offer-segment > div:nth-child(3) { text-align: right; }
+.offer-segment > div > strong { color: #1b334d; font-family: Manrope, sans-serif; font-size: 20px; }
+.offer-segment > div > span { color: #465f78; font-size: 10px; }
+.offer-segment > div > small { color: #8996a4; font-size: 8px; }
+.offer-flight-number { grid-column: 1 / -1; color: #7b8998; font-size: 8px; }
+.offer-stop-count { display: block; margin-top: 8px; color: #6f8193; font-size: 9px; }
+.offer-duration, .offer-time-note { display: block; margin-top: 7px; color: #79899a; font-size: 9px; }
+.offer-conditions { display: flex; flex-wrap: wrap; gap: 7px 14px; margin-top: 10px; color: #63778b; font-size: 9px; }
+.offer-bottom { display: flex; align-items: center; gap: 15px; border-top: 1px solid #edf0f3; padding-top: 14px; }
+.offer-bottom > div { display: flex; flex-direction: column; gap: 3px; }
+.offer-bottom > div > strong { color: #17334e; font-family: Manrope, sans-serif; font-size: 20px; }
+.offer-bottom > div > small, .offer-baggage { color: #8391a0; font-size: 9px; }
+.offer-bottom > .button { margin-left: auto; }
+.checkout-backdrop { position: fixed; z-index: 30; inset: 0; display: grid; place-items: center; overflow-y: auto; padding: 20px; background: rgb(10 24 42 / 62%); }
+.checkout-dialog { width: min(720px, 100%); max-height: min(92vh, 900px); overflow-y: auto; border-radius: 9px; padding: 25px; background: #fff; box-shadow: 0 24px 80px rgb(0 0 0 / 25%); }
+.checkout-dialog-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
+.checkout-dialog-heading h2 { margin: 12px 0 4px; color: #1a334b; font: 700 24px Manrope, sans-serif; letter-spacing: -1px; }
+.checkout-dialog-heading p { margin: 0; color: #7b8a99; font-size: 10px; line-height: 1.7; }
+.checkout-total { display: flex; align-items: center; justify-content: space-between; margin: 18px 0; border: 1px solid #e5ebf1; border-radius: 5px; padding: 13px; color: #63768b; font-size: 10px; background: #f8fafc; }
+.checkout-total strong { color: #183754; font: 700 17px Manrope, sans-serif; }
+.checkout-form { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; }
+.checkout-form > .field-group, .checkout-form > .passenger-fields, .checkout-form > .form-message, .checkout-form > .checkout-security-note, .checkout-form > .checkout-actions { grid-column: 1 / -1; }
+.passenger-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; min-width: 0; border: 1px solid #e5ebf1; border-radius: 5px; padding: 14px; }
+.passenger-fields legend { padding: 0 6px; color: #2c4660; font: 700 11px Manrope, sans-serif; }
+.checkout-form .field-group { min-width: 0; }
+.checkout-form .field-group > span { display: block; margin-bottom: 6px; color: #718196; font-size: 9px; }
+.checkout-form input, .checkout-form select { width: 100%; min-height: 39px; border: 1px solid #dfe6ee; border-radius: 4px; padding: 8px 10px; color: #2c4359; background: white; font: inherit; font-size: 11px; }
+.checkout-security-note { display: flex; align-items: center; gap: 7px; margin: 0; color: #748396; font-size: 9px; }
+.checkout-security-note svg { flex: 0 0 auto; color: #4c7bc1; }
+.checkout-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.checkout-actions .button { min-height: 41px; }
 .spinner { width: 16px; height: 16px; border: 2px solid #cbd9ef; border-top-color: #3b79dc; border-radius: 50%; animation: spin .75s linear infinite; }
 .spinner-light { border-color: rgb(255 255 255 / 35%); border-top-color: white; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -264,6 +301,7 @@ a { color: inherit; text-decoration: none; }
 .booking-card-route { display: flex; align-items: center; gap: 13px; margin: 16px 0 13px; color: #5179a4; }
 .booking-card-route strong { color: #203850; font-family: Manrope, sans-serif; font-size: 22px; }
 .booking-card-details { justify-content: flex-start; gap: 24px; border-top: 1px solid #edf0f3; padding-top: 12px; color: #79889a; font-size: 9px; text-transform: capitalize; }
+.booking-test-warning { margin: 12px 0 0; color: #8b671e; font-size: 9px; font-weight: 700; }
 .inline-error { color: #9b4b37; font-size: 11px; }
 .text-action { border: 0; padding: 10px 0; color: #58708a; background: none; font-size: 10px; text-decoration: underline; }
 .sign-out-action { margin-top: 10px; }
@@ -414,6 +452,15 @@ a { color: inherit; text-decoration: none; }
   .status-card-heading { align-items: flex-start; flex-direction: column; }
   .reported-route { grid-template-columns: 1fr 28px 1fr; gap: 6px; }
   .schedule-card-route { grid-template-columns: 1fr 50px 1fr; gap: 6px; }
+  .offer-card { padding: 14px; }
+  .offer-segment { grid-template-columns: 1fr 42px 1fr; gap: 6px; }
+  .offer-bottom { align-items: flex-start; flex-wrap: wrap; gap: 10px; }
+  .offer-bottom > .button { width: 100%; justify-content: center; margin-left: 0; }
+  .checkout-backdrop { align-items: end; padding: 0; }
+  .checkout-dialog { max-height: 94vh; border-radius: 10px 10px 0 0; padding: 20px 16px; }
+  .passenger-fields { gap: 10px; padding: 11px; }
+  .checkout-actions { flex-direction: column-reverse; }
+  .checkout-actions .button { justify-content: center; }
   .reported-route strong { font-size: 20px; }
   .reported-route small { font-size: 8px; }
   .progress-step small { font-size: 7px; }

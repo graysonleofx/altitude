@@ -7,10 +7,12 @@ A React, Vite, Tailwind CSS, and Supabase application. Flight-data credentials a
 1. Install Node.js 20.19+ or 22.12+.
 2. Run `npm install`, then `npm run dev`.
 3. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
-4. Apply both migrations in `supabase/migrations` to the existing Supabase project.
+4. Apply all migrations in `supabase/migrations` to the existing Supabase project.
 5. Set `AIRLABS_API_KEY` and `AVIATIONSTACK_API_KEY` as Supabase Edge Function secrets; never use a `VITE_` prefix for provider credentials.
-6. Deploy the `airlabs-data` and `flight-status` Supabase Edge Functions.
-7. Confirm the Edge Functions have the standard server-side `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` environment variables so provider caching and tracking snapshots can be stored securely.
+6. Set `DUFFEL_ACCESS_TOKEN` (must start with `duffel_test_`), `SUBY_API_KEY` (must start with `sk_sandbox_`), `SUBY_WEBHOOK_SECRET`, and `APP_BASE_URL` as Supabase Edge Function secrets.
+7. Deploy the `airlabs-data`, `flight-status`, `duffel-inventory`, `flight-checkout`, and `suby-webhook` Supabase Edge Functions.
+8. Configure the Suby sandbox webhook at `https://<project-ref>.supabase.co/functions/v1/suby-webhook` for `payment.succeeded`, `payment.failed`, `payment.refunded`, and `payment.partially_refunded`; copy its signing secret to `SUBY_WEBHOOK_SECRET`.
+9. Confirm the Edge Functions have the standard server-side `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` environment variables.
 
 The customer sign-in and account views require Supabase. AirLabs airport autocomplete uses the official `/api/v9/suggest?q=...` endpoint; airline search uses `/api/v9/airlines`; schedules use `/api/v9/schedules?dep_iata=...&arr_iata=...`. Schedule results are filtered by the selected departure date after retrieval because the documented schedule API only covers up to 10 hours ahead and does not document a date query parameter. The AirLabs key is sent from the Edge Function over HTTPS using the documented `api_key` parameter.
 
@@ -23,7 +25,7 @@ Flight tracking checks AirLabs schedule data first, then uses Aviationstack `/v1
 - If Network shows a CORS/preflight failure, check the deployed function's `OPTIONS` response and that it allows the production website origin and the `authorization`, `apikey`, `x-client-info`, and `content-type` request headers.
 - If the function returns HTTP 401/403, check the logged-in user's session and `verify_jwt` settings. For HTTP 404, deploy the function to the project referenced by the Vercel URL. For HTTP 5xx, inspect Supabase → Edge Functions → Logs for the function and check its provider secret.
 - Airport fields search AirLabs by city, airport name, or IATA code when at least 3 characters are entered. Select an item from the suggestion list (or use Arrow keys and Enter); typed text alone is not a confirmed airport. If suggestions stay empty after the updated `airlabs-data` function is deployed, check its logs and the AirLabs secret.
-- Flight search shows aviation schedules, not fares. `DEMO MODE — NO BOOKABLE INVENTORY` means no authorized airline/GDS/consolidator inventory provider is configured. AirLabs cannot confirm prices, seats, reservations, payments, or ticket issuance; those require a separate supplier integration.
+- Flight search uses Duffel's test inventory when `DUFFEL_ACCESS_TOKEN` is configured. Results are clearly marked TEST MODE and cannot be used for travel. AirLabs schedules remain informational and are not bookable fares.
 
 Authenticated customers' successful schedule searches are saved under their own account. Administrators can see search history, bookings, payment verification state, tracking snapshots, issued ticket records, and audit events in the Admin navigation. The dashboard is read-only for booking and payment state; it cannot mark a payment successful or issue a ticket. To grant access, use the Supabase SQL editor with the verified account email:
 
@@ -37,9 +39,14 @@ on conflict (user_id) do update set role = excluded.role;
 
 ## Integration status
 
-- **Flight data vs. inventory:** AirLabs and Aviationstack are aviation-data APIs, not flight booking inventory providers. The schedule search only returns provider-reported operational schedules, explicitly marked non-bookable. There are no sample fares, prices, seat counts, or reservation claims. `src/services/flightInventory.js` defines a guarded provider contract; every booking operation fails closed until an authorized GDS, airline, or consolidator adapter is configured.
-- **Suby.fi:** No Suby integration or payment-related environment variable existed in the inspected project. No provider API, checkout, webhook, or payment workflow has been fabricated or changed. The database's existing payment tables/views are preserved.
-- **Database:** The initial schema is preserved. The additional migration adds a private provider-response cache, RLS-protected search history and offer foundations, a tracking snapshot table, a payment view, and currency-aware admin statistics.
-- **Tickets and email:** Not connected. Ticket issuance and transactional emails require an authorized reservation provider, verified payment workflow, and configured email provider.
+- **Flight data vs. inventory:** AirLabs/Aviationstack supply informational aviation data. Duffel supplies the sandbox offers used for fare display and test orders. The UI and Edge Functions reject live Duffel tokens; sandbox itineraries and order references are never represented as real trips or tickets.
+- **Suby.fi:** Hosted card checkout is sandbox-only and requires a `sk_sandbox_` key. The server verifies signed Suby webhooks and retrieves payment status before creating a Duffel test order. Browser return URLs never establish payment success. Live payment is blocked.
+- **Database:** The initial schema is preserved. The additional migrations add a private provider-response cache, RLS-protected search history and offers, flight-tracking snapshots, sandbox checkout/idempotency fields, service-role-only checkout RPCs, a payment view, and currency-aware admin statistics.
+- **Tickets and email:** Duffel sandbox does not issue a real ticket. No e-ticket, seat assignment, refund, live cancellation, or transactional email is issued by this test flow. Only adult passengers and EUR/USD checkout are currently supported.
 
-Apply the migrations before deploying the functions so the persistent cache is available. Until an inventory/payment provider is added and its verification, webhook signatures, idempotency, and reservation flows are tested, do not accept payment or issue tickets.
+Apply all migrations before deploying the functions. Configure the signed Suby sandbox webhook before testing checkout. Do not replace sandbox credentials with live keys: the flow intentionally rejects live credentials, and production sales require production approval, a reviewed live payment/refund design, and verified ticket issuance.
+
+## Provider documentation
+
+- [Duffel Offer Requests](https://duffel.com/docs/api/offer-requests) and [Orders](https://duffel.com/docs/api/orders): test inventory search, offer verification, and sandbox order creation.
+- [Suby.fi Checkout Sessions](https://docs.suby.fi/v3-beta/api-reference/checkout/create-a-checkout-session), [Payments](https://docs.suby.fi/v3-beta/api-reference/payments/retrieve-a-payment), [Refunds](https://docs.suby.fi/v3-beta/api-reference/payments/refund-a-captured-payment), and [Webhooks](https://docs.suby.fi/v3-beta/webhooks): hosted checkout, server-side payment verification, refund updates, and signed event delivery.

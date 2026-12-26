@@ -1,23 +1,29 @@
 import { supabase } from '../supabase';
 
-export async function invokeEdgeFunction(name, body) {
+export async function invokeEdgeFunction(name, body, timeout = 15_000) {
   if (!supabase) {
     throw new Error('Supabase is not configured. Add the project URL and public anon key to .env.local.');
   }
 
-  const { data, error } = await supabase.functions.invoke(name, { body, timeout: 15_000 });
+  const { data, error } = await supabase.functions.invoke(name, { body, timeout });
   if (error) {
     const response = error.context;
     let providerMessage = '';
+    let providerCode = '';
     if (response && typeof response.json === 'function') {
       try {
         const payload = await response.json();
         if (typeof payload?.error === 'string') providerMessage = payload.error;
+        if (typeof payload?.code === 'string') providerCode = payload.code;
       } catch {
         providerMessage = '';
       }
     }
-    if (providerMessage) throw new Error(providerMessage);
+    if (providerMessage) {
+      const providerError = new Error(providerMessage);
+      if (providerCode) providerError.code = providerCode;
+      throw providerError;
+    }
 
     if (error.context?.name === 'TimeoutError' || error.context?.name === 'AbortError') {
       throw new Error(`The "${name}" function timed out. Check that it is deployed and responding in the same Supabase project, then inspect its function logs.`);
