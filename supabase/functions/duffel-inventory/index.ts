@@ -6,6 +6,13 @@ const corsHeaders = {
 };
 
 type JsonRecord = Record<string, unknown>;
+class RequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = 'RequestError';
+  }
+}
+
 type OfferSummary = {
   id: string;
   liveMode: boolean | null;
@@ -52,6 +59,28 @@ function jsonResponse(body: JsonRecord, status = 200) {
 function requiredString(value: unknown, label: string) {
   if (typeof value !== 'string' || !value.trim()) throw new Error(`${label} is required.`);
   return value.trim();
+}
+
+function postgrestErrorDetails(value: unknown) {
+  if (!isRecord(value)) return 'No structured database error was returned.';
+  return ['code', 'message', 'details', 'hint']
+    .filter((field) => typeof value[field] === 'string')
+    .map((field) => `${field}: ${value[field]}`)
+    .join(' · ') || 'No structured database error was returned.';
+}
+
+function persistenceMessage(value: unknown, status: number, table: string) {
+  const code = isRecord(value) && typeof value.code === 'string' ? value.code : '';
+  if (code === '42P01' || code === 'PGRST205') {
+    return `Supabase is missing the ${table} table. Apply the aviation integration migration, then retry.`;
+  }
+  if (code === '42703' || code === 'PGRST204') {
+    return `The ${table} table does not have the expected columns. Apply the latest Supabase migrations, then retry.`;
+  }
+  if (code === '42501') {
+    return `Supabase denied permission to save ${table}. Check the Edge Function service-role configuration and database grants.`;
+  }
+  return `Duffel returned offers, but Supabase could not save ${table} (HTTP ${status}). Check the Edge Function logs and apply the latest migration.`;
 }
 
 function normalizeOffer(value: unknown): OfferSummary | null {
@@ -149,7 +178,7 @@ async function duffelRequest(path: string, token: string, init?: RequestInit) {
     });
   } catch (error) {
     console.error('Duffel request failed:', error instanceof Error ? error.name : 'Unknown error');
-    throw new Error('The Duffel test inventory service could not be reached. Try again shortly.');
+    throw new RequestError('The Duffel test inventory service could not be reached. Try again shortly.', 502);
   }
 
   let payload: unknown;
@@ -163,12 +192,12 @@ async function duffelRequest(path: string, token: string, init?: RequestInit) {
       ? payload.errors[0]
       : null;
     console.error('Duffel returned HTTP status:', response.status);
-    if (response.status === 429) throw new Error('Duffel request limit reached. Wait before searching again.');
+    if (response.status === 429) throw new RequestError('Duffel request limit reached. Wait before searching again.', 429);
     if (response.status === 401 || response.status === 403) {
-      throw new Error('Duffel rejected the configured test token. Check the DUFFEL_ACCESS_TOKEN secret.');
+      throw new RequestError('Duffel rejected the configured test token. Check the DUFFEL_ACCESS_TOKEN secret.', 503);
     }
     const detail = providerError && typeof providerError.message === 'string' ? providerError.message : '';
-    throw new Error(detail || 'Duffel could not complete this flight search.');
+    throw new RequestError(detail || 'Duffel could not complete this flight search.', response.status >= 500 ? 502 : 400);
   }
   return payload;
 }
@@ -212,7 +241,7 @@ async function persistAuthenticatedSearch(
   const anonKey = Deno.env.get('SUPABASE_ANON_KEY');
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   if (!supabaseUrl || !anonKey || !serviceKey) {
-    throw new Error('Supabase Edge Function configuration is incomplete for saving authenticated searches.');
+    throw new RequestError('Supabase Edge Function configuration is incomplete for saving authenticated searches. Check SUPABASE_URL, SUPABASE_ANON_KEY, and SUPABASE_SERVICE_ROLE_KEY.', 503);
   }
   if (authorization === `Bearer ${anonKey}`) return null;
 
@@ -227,7 +256,7 @@ async function persistAuthenticatedSearch(
     userPayload = null;
   }
   if (!userResponse.ok || !isRecord(userPayload) || typeof userPayload.id !== 'string') {
-    throw new Error('Your sign-in session could not be verified. Sign in again and retry.');
+    throw new RequestError('Your sign-in session could not be verified. Sign in again and retry.', 401);
   }
 
   const searchResponse = await fetch(`${supabaseUrl}/rest/v1/flight_searches`, {
@@ -260,8 +289,15 @@ async function persistAuthenticatedSearch(
   }
   if (!searchResponse.ok || !Array.isArray(searchPayload) || !isRecord(searchPayload[0])
     || typeof searchPayload[0].id !== 'string') {
-    console.error('Could not save authenticated flight search:', searchResponse.status);
-    throw new Error('Duffel offers were returned, but the search could not be saved to your account. Check the Supabase migration and function logs.');
+    console.error(
+      'Could not save authenticated flight search:',
+      searchResponse.status,
+      postgrestErrorDetails(searchPayload),
+    );
+    throw new RequestError(
+      persistenceMessage(searchPayload, searchResponse.status, 'flight_searches'),
+      searchResponse.status >= 500 ? 502 : 503,
+    );
   }
   const searchId = searchPayload[0].id;
   if (offers.length) {
@@ -290,8 +326,12 @@ async function persistAuthenticatedSearch(
       },
     );
     if (!offersResponse.ok) {
-      console.error('Could not save Duffel test offers:', offersResponse.status);
-      throw new Error('Offers were found, but could not be linked to your search. Check the database migration and retry.');
+      const offersPayload = await offersResponse.json().catch(() => null);
+      console.error('Could not save Duffel test offers:', offersResponse.status, postgrestErrorDetails(offersPayload));
+      throw new RequestError(
+        persistenceMessage(offersPayload, offersResponse.status, 'flight_offers'),
+        offersResponse.status >= 500 ? 502 : 503,
+      );
     }
   }
   return searchId;
@@ -366,6 +406,6 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: 'Unsupported Duffel inventory action.' }, 400);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'The Duffel request failed.';
-    return jsonResponse({ error: message }, 400);
+    return jsonResponse({ error: message }, error instanceof RequestError ? error.status : 400);
   }
 });
